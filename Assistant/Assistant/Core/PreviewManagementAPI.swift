@@ -7,6 +7,8 @@ actor PreviewManagementAPI: ManagementAPI {
     private var deleted = false
     private var sent = false
     private var assistantName = "Assistant"
+    private var goalScope = "off"
+    private var goalCorrections = "2"
     private var assistantInstructions = "Be thoughtful, clear, and useful."
     private var pendingSettings: [String: JSONValue] = [:]
     private var configurationRevision = 0
@@ -260,6 +262,25 @@ actor PreviewManagementAPI: ManagementAPI {
                         ])
                     ]),
                     .object([
+                        "id": .string("development"), "title": .string("Development & goal supervisor"),
+                        "provider": .string("https://openrouter.ai/api/v1"), "enabled": .null,
+                        "summary_keys": .array([.string("AGENT_SECURITY_DEVELOPMENT_MODEL")]),
+                        "selection_keys": .array([.string("AGENT_SECURITY_DEVELOPMENT_MODEL")]),
+                        "related_settings": .array([
+                            .object(["group": .string("catalog:goal_supervision"), "title": .string("Goal supervision"),
+                                     "destination": .string("models"),
+                                     "field_key": .string("AGENT_GOAL_SUPERVISION_SCOPE")]),
+                            .object(["group": .string("catalog:goal_supervision"), "title": .string("Goal supervision"),
+                                     "destination": .string("advanced"),
+                                     "field_key": .string("AGENT_GOAL_SUPERVISION_MAX_CORRECTIONS")])
+                        ]),
+                        "settings": .array([
+                            overviewSetting("security", "AGENT_SECURITY_DEVELOPMENT_MODEL", "Supervisor model", "example/model"),
+                            overviewSetting("catalog:goal_supervision", "AGENT_GOAL_SUPERVISION_SCOPE", "Goal supervision", goalScope),
+                            overviewSetting("catalog:goal_supervision", "AGENT_GOAL_SUPERVISION_MAX_CORRECTIONS", "Maximum goal corrections", goalCorrections)
+                        ])
+                    ]),
+                    .object([
                         "id": .string("research"), "title": .string("Deep research"),
                         "provider": .string("https://openrouter.ai/api/v1"), "enabled": .bool(true),
                         "summary_keys": .array([.string("AGENT_DEEP_RESEARCH_MODEL")]),
@@ -334,6 +355,15 @@ actor PreviewManagementAPI: ManagementAPI {
                             section: "Task reasoning"),
                     setting("catalog:deep_research", "AGENT_DEEP_RESEARCH_MODEL", "Deep research model", "",
                             help: "Blank reuses the primary model."),
+                    setting("security", "AGENT_SECURITY_DEVELOPMENT_MODEL", "Supervisor model", "example/model",
+                            help: "Shared model for development authorization and optional read-only goal reviews."),
+                    setting("catalog:goal_supervision", "AGENT_GOAL_SUPERVISION_SCOPE", "Goal supervision", goalScope,
+                            help: "Set a goal and check completion. Adds model requests within existing task budgets.",
+                            choices: ["off", "all", "reminders", "scheduled_scripts", "requests"],
+                            choiceLabels: ["off": "Off", "all": "All tasks", "reminders": "All reminder runs",
+                                           "scheduled_scripts": "Scheduled script runs", "requests": "On-demand tasks (not reminders)"]),
+                    setting("catalog:goal_supervision", "AGENT_GOAL_SUPERVISION_MAX_CORRECTIONS", "Maximum goal corrections", goalCorrections,
+                            help: "Correction turns before pausing for review.", level: "advanced", dataType: "integer"),
                     setting("advanced:Model preset tool", "AGENT_TTS_MODEL", "Speech model", "example/speech",
                             help: "Model used to generate speech."),
                     .object(["group": .string("models"), "key": .string("AGENT_LLM_OPENROUTER_API_KEY"),
@@ -360,6 +390,9 @@ actor PreviewManagementAPI: ManagementAPI {
                     group("models", "Models & access", help: "Choose the models used for tasks.", basic: true),
                     group("catalog:llm", "Generation & reasoning", help: "Tune output capacity and optional thinking.", destination: "models"),
                     group("catalog:deep_research", "Deep research", help: "Choose research models.", destination: "models"),
+                    group("catalog:goal_supervision", "Goal supervision",
+                          help: "Review task completion using the shared supervisor model.", basic: true, destination: "models"),
+                    group("security", "Safety & screening", help: "Choose the supervisor model.", basic: true, destination: "safety"),
                     group("advanced:Model preset tool", "Model tools & speech", help: "Choose speech models.", destination: "models"),
                     group("email", "Email", help: "Connect a dedicated assistant mailbox.", basic: true),
                     group("calendar", "Calendar", help: "Connect Google, Outlook or Zoho calendars.", basic: true),
@@ -372,10 +405,12 @@ actor PreviewManagementAPI: ManagementAPI {
                 ])
             ])
         } else if resource == "configuration/preview" {
+            let scope = body?["values"]?["AGENT_GOAL_SUPERVISION_SCOPE"]
             value = .object(["valid": .bool(true), "preview_id": .string(String(repeating: "b", count: 64)),
                              "problems": .array([]), "changes": .array([.object([
-                                "key": .string("AGENT_IDENTITY_NAME"), "before": .string(assistantName),
-                                "after": body?["values"]?["AGENT_IDENTITY_NAME"] ?? .string(assistantName)
+                                "key": .string(scope == nil ? "AGENT_IDENTITY_NAME" : "AGENT_GOAL_SUPERVISION_SCOPE"),
+                                "before": .string(scope == nil ? assistantName : goalScope),
+                                "after": scope ?? body?["values"]?["AGENT_IDENTITY_NAME"] ?? .string(assistantName)
                              ])])])
         } else if resource == "operations", let action = body?["operation"]?.string {
             guard ["task.start", "task.reply", "task.delete", "configuration.save", "service.lifecycle"].contains(action) else {
@@ -396,6 +431,19 @@ actor PreviewManagementAPI: ManagementAPI {
                 assistantInstructions = instructions
                 pendingSettings["instructions"] = .object([
                     "key": .string("instructions"), "label": .string("Assistant instructions"), "value": .string("Updated")
+                ])
+            }
+            if action == "configuration.save", let scope = body?["values"]?["AGENT_GOAL_SUPERVISION_SCOPE"]?.string {
+                goalScope = scope
+                pendingSettings["AGENT_GOAL_SUPERVISION_SCOPE"] = .object([
+                    "key": .string("AGENT_GOAL_SUPERVISION_SCOPE"), "label": .string("Goal supervision"), "value": .string(scope)
+                ])
+            }
+            if action == "configuration.save", let corrections = body?["values"]?["AGENT_GOAL_SUPERVISION_MAX_CORRECTIONS"]?.string {
+                goalCorrections = corrections
+                pendingSettings["AGENT_GOAL_SUPERVISION_MAX_CORRECTIONS"] = .object([
+                    "key": .string("AGENT_GOAL_SUPERVISION_MAX_CORRECTIONS"), "label": .string("Maximum goal corrections"),
+                    "value": .string(corrections)
                 ])
             }
             if body?["apply"] == .bool(true) || action == "service.lifecycle" && body?["action"] == .string("apply") {
@@ -462,12 +510,16 @@ actor PreviewManagementAPI: ManagementAPI {
     }
 
     private func setting(_ group: String, _ key: String, _ label: String, _ value: String, boolean: Bool = false,
-                         help: String, section: String? = nil, choices: [String]? = nil) -> JSONValue {
-        var metadata: [String: JSONValue] = ["help": .string(help), "level": .string("basic")]
+                         help: String, section: String? = nil, choices: [String]? = nil,
+                         choiceLabels: [String: String]? = nil, level: String = "basic",
+                         dataType: String = "string") -> JSONValue {
+        var metadata: [String: JSONValue] = ["help": .string(help), "level": .string(level)]
         if let section { metadata["section"] = .string(section) }
         if let choices { metadata["choices"] = .array(choices.map(JSONValue.string)) }
+        if let choiceLabels { metadata["choice_labels"] = .object(choiceLabels.mapValues(JSONValue.string)) }
         return .object(["group": .string(group), "key": .string(key), "label": .string(label), "value": .string(value),
                         "default": .string(""), "secret": .bool(false), "boolean": .bool(boolean),
+                        "data_type": .string(boolean ? "boolean" : dataType),
                         "editable": .bool(true), "metadata": .object(metadata)])
     }
 

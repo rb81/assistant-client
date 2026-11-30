@@ -73,6 +73,12 @@ controls show your draft; effective-model and activation notices describe saved
 values, not verified running models or live provider access. Other controls stay
 in their linked pages.
 
+With a server supporting goal supervision, **Goal supervision** appears in
+model/workflow settings. Choose all tasks, reminders, scheduled scripts, on-demand
+tasks, or off; review and apply the change to activate it. Advanced controls
+bound corrections and supervisor requests. These reviews use the shared
+development supervisor model, add model usage, and do not grant permissions.
+
 Dynamic provider-setting lists require `configuration.choices` on the server.
 Save provider credentials before refreshing those lists. ZDR verification lists
 are administrator attestations, not automatic proof of retention eligibility.

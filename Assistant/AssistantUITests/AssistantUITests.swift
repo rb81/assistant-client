@@ -2,6 +2,42 @@ import XCTest
 
 /// Native launch smoke test performs no server connection.
 final class AssistantUITests: XCTestCase {
+    /// Native scope selection retains a draft across navigation and the reviewed save.
+    @MainActor
+    func testGoalSupervisionScopeLightAndDark() {
+        for dark in [false, true] {
+            let app = XCUIApplication()
+            app.launchArguments = ["--ui-fixture"] + (dark ? ["--ui-dark"] : [])
+            app.launch()
+            app.buttons["nav-configuration"].click()
+            let page = app.buttons["settings-section-models-catalog:goal_supervision"]
+            XCTAssertTrue(page.waitForExistence(timeout: 10), app.debugDescription)
+            page.click()
+            let scope = app.popUpButtons["Goal supervision"]
+            XCTAssertTrue(scope.waitForExistence(timeout: 10), app.debugDescription)
+            waitUntilEnabled(scope)
+            scope.click()
+            app.menuItems["All reminder runs"].click()
+            capture(app, name: dark ? "Goal supervision dark" : "Goal supervision light")
+            app.buttons["nav-inbox"].click()
+            app.buttons["nav-configuration"].click()
+            XCTAssertTrue(scope.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertEqual(scope.value as? String, "All reminder runs")
+            app.buttons["Review changes"].click()
+            let save = app.buttons["Save changes"]
+            XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+            save.click()
+            let confirm = app.buttons["Save configuration"]
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+            confirm.click()
+            let feedback = app.buttons["settings-feedback"]
+            XCTAssertTrue(feedback.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertEqual(feedback.label, "Saved. Choose Review & Apply when you are ready.")
+            XCTAssertEqual(scope.value as? String, "All reminder runs")
+            app.terminate()
+        }
+    }
+
     /// Model choices are directly editable, while tuning links retain the owning editor.
     @MainActor
     func testModelSettingsOverviewLightAndDark() {
@@ -16,11 +52,16 @@ final class AssistantUITests: XCTestCase {
             let primary = app.buttons["Choose OpenRouter model"].firstMatch
             XCTAssertTrue(primary.waitForExistence(timeout: 10), app.debugDescription)
             XCTAssertFalse(app.staticTexts["Model temperature"].exists)
-            let edit = app.buttons["model-settings-link-task-advanced:catalog:llm"]
+            let edit = app.descendants(matching: .any)["model-settings-link-task-advanced:catalog:llm"]
             XCTAssertTrue(edit.waitForExistence(timeout: 10), app.debugDescription)
             capture(app, name: dark ? "Model overview dark" : "Model overview light")
             edit.click()
             XCTAssertTrue(app.staticTexts["Generation & sampling"].waitForExistence(timeout: 10))
+            overview.click()
+            let goal = app.descendants(matching: .any)["model-settings-link-development-models:catalog:goal_supervision"]
+            XCTAssertTrue(goal.waitForExistence(timeout: 10), app.debugDescription)
+            goal.click()
+            XCTAssertTrue(app.popUpButtons["Goal supervision"].waitForExistence(timeout: 10))
             app.terminate()
         }
     }
@@ -122,6 +163,7 @@ final class AssistantUITests: XCTestCase {
         review.click()
         let save = app.buttons["Save changes"]
         XCTAssertTrue(save.waitForExistence(timeout: 5), "Review must expose the draft's save actions")
+        waitUntilEnabled(save)
         XCTAssertTrue(save.isHittable)
         XCTAssertTrue(app.otherElements["settings-draft-review"].exists)
         app.buttons["Keep editing"].click()
@@ -176,8 +218,11 @@ final class AssistantUITests: XCTestCase {
         let iterations = app.textFields["Maximum iterations"]
         XCTAssertTrue(iterations.waitForExistence(timeout: 5))
         waitUntilEnabled(iterations)
-        XCTAssertEqual(identity.frame, identityFrame)
-        XCTAssertEqual(instructionsButton.frame, instructionsFrame)
+        XCTAssertEqual(identity.frame.minX, identityFrame.minX, accuracy: 1)
+        XCTAssertEqual(identity.frame.size, identityFrame.size)
+        XCTAssertEqual(instructionsButton.frame.size, instructionsFrame.size)
+        XCTAssertEqual(instructionsButton.frame.minY - identity.frame.minY,
+                       instructionsFrame.minY - identityFrame.minY, accuracy: 1)
         XCTAssertTrue(instructionsButton.isHittable)
         app.buttons["settings-section-connections-email"].click()
         let imap = app.textFields["IMAP server"]

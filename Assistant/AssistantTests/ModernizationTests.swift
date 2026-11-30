@@ -7,6 +7,40 @@ import XCTest
 
 /// Regression coverage for cached navigation, catalog policy, and chat presentation races.
 final class ModernizationTests: XCTestCase {
+    /// Server-owned scope choices remain native settings and survive a reviewed save.
+    func testGoalSupervisionUsesSharedNavigationChoicesAndReviewedPersistence() async throws {
+        let api = PreviewManagementAPI()
+        let initial = try Wire.decoder().decode(FullConfiguration.self, from:
+            await api.request("configuration", body: nil, key: nil))
+        let navigation = SettingsNavigation(initial)
+        let group = try XCTUnwrap(navigation.group("catalog:goal_supervision"))
+        let fields = navigation.fields(in: group.id)
+        let scope = try XCTUnwrap(fields.first { $0.key == "AGENT_GOAL_SUPERVISION_SCOPE" })
+        XCTAssertEqual(scope.value, "off")
+        XCTAssertEqual(scope.choices, ["off", "all", "reminders", "scheduled_scripts", "requests"])
+        XCTAssertEqual(scope.choiceLabel("reminders"), "All reminder runs")
+        XCTAssertEqual(navigation.category(for: group, field: scope), .models)
+        let corrections = try XCTUnwrap(fields.first { $0.key == "AGENT_GOAL_SUPERVISION_MAX_CORRECTIONS" })
+        XCTAssertEqual(navigation.category(for: group, field: corrections), .advanced)
+
+        let values: JSONValue = .object(["AGENT_GOAL_SUPERVISION_SCOPE": .string("reminders")])
+        _ = try await api.request("configuration/preview", body: .object(["values": values]), key: nil)
+        _ = try await api.request("operations", body: .object([
+            "operation": .string("configuration.save"), "values": values, "confirmed": .bool(true)
+        ]), key: "scope-save")
+        let saved = try Wire.decoder().decode(FullConfiguration.self, from:
+            await api.request("configuration/settings?group=catalog:goal_supervision", body: nil, key: nil))
+        XCTAssertEqual(saved.settings.first { $0.key == scope.key }?.value, "reminders")
+
+        let overview = try Wire.decoder().decode(ModelSettingsOverview.self, from:
+            await api.request("configuration/model-settings", body: nil, key: nil))
+        let supervisor = try XCTUnwrap(overview.sections.first { $0.id == "development" })
+        XCTAssertEqual(supervisor.selectionKeys, ["AGENT_SECURITY_DEVELOPMENT_MODEL"])
+        XCTAssertTrue(supervisor.relatedSettings?.contains {
+            $0.group == group.id && $0.destination == "models"
+        } == true)
+    }
+
     func testQuarantineBlacklistDecisionIsRecognized() {
         XCTAssertEqual(ApprovalDecision(rawValue: "blacklist"), .blacklist)
         XCTAssertEqual(ApprovalDecision.blacklist.title, String(localized: "Blacklist sender"))
@@ -1035,13 +1069,14 @@ final class ModernizationTests: XCTestCase {
         let model = ClientModel(defaults: defaults, api: api, health: health)
         let revision = String(repeating: "0", count: 64)
         let overview = try await model.modelSettingsOverview(revision: revision)
-        XCTAssertEqual(overview.sections.map(\.id), ["task", "research", "speech"])
+        XCTAssertEqual(overview.sections.map(\.id), ["task", "development", "research", "speech"])
         XCTAssertFalse(try XCTUnwrap(overview.sections.last?.enabled))
         XCTAssertEqual(overview.matchingSections("speech").map(\.id), ["speech"])
         XCTAssertTrue(overview.matchingSections("temperature").isEmpty)
         XCTAssertEqual(overview.matchingSections("").first?.selections.map(\.id), ["AGENT_LLM_MODEL"])
         XCTAssertEqual(overview.sections.first?.relatedSettings?.map(\.group), ["models", "catalog:llm"])
-        XCTAssertEqual(overview.sections[1].summary.first?.valueSource, .inherited)
+        let research = try XCTUnwrap(overview.sections.first { $0.id == "research" })
+        XCTAssertEqual(research.summary.first?.valueSource, .inherited)
         let secret = try XCTUnwrap(overview.sections[0].settings.first { $0.field.secret })
         XCTAssertEqual(secret.field.value, "")
         XCTAssertEqual(secret.displayValue, "Configured")
